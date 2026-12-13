@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { Hono } from "hono";
 import {
+  getClientIp,
   ipMatchesRule,
   parseCidrRule,
   parseIp,
@@ -117,5 +119,76 @@ describe("selectForwardedClientIp", () => {
 
   test("empty chain yields null", () => {
     expect(selectForwardedClientIp([], () => false)).toBeNull();
+  });
+});
+
+async function resolveClientIp(
+  remoteIp: string,
+  headers: Record<string, string> = {},
+): Promise<string> {
+  const app = new Hono();
+  app.get("/ip", (c) => c.text(getClientIp(c)));
+  const req = new Request("http://localhost/ip", { headers });
+  const family = remoteIp.includes(":") ? "IPv6" : "IPv4";
+  const res = await app.fetch(req, {
+    requestIP: () => ({ address: remoteIp, family, port: 12345 }),
+  });
+  return res.text();
+}
+
+describe("getClientIp", () => {
+  test("uses X-Forwarded-For when Forwarded header is absent", async () => {
+    const ip = await resolveClientIp("127.0.0.1", {
+      "x-forwarded-for": "198.51.100.25",
+    });
+    expect(ip).toBe("198.51.100.25");
+  });
+
+  test("takes the rightmost X-Forwarded-For entry behind a single private proxy", async () => {
+    const ip = await resolveClientIp("10.0.0.2", {
+      "x-forwarded-for": "1.2.3.4, 198.51.100.9",
+    });
+    expect(ip).toBe("198.51.100.9");
+  });
+
+  test("falls back to X-Forwarded-For when Forwarded has no valid for= entry", async () => {
+    const withoutFor = await resolveClientIp("127.0.0.1", {
+      forwarded: "proto=https;host=example.com",
+      "x-forwarded-for": "198.51.100.42",
+    });
+    expect(withoutFor).toBe("198.51.100.42");
+
+    const unknownFor = await resolveClientIp("127.0.0.1", {
+      forwarded: "for=unknown",
+      "x-forwarded-for": "2001:db8::9",
+    });
+    expect(unknownFor).toBe("2001:db8::9");
+  });
+
+  test("prefers Forwarded over X-Forwarded-For when Forwarded contains valid for= entries", async () => {
+    const ip = await resolveClientIp("127.0.0.1", {
+      forwarded: 'for="203.0.113.7:443"',
+      "x-forwarded-for": "198.51.100.25",
+    });
+    expect(ip).toBe("203.0.113.7");
+  });
+
+  test("falls back to X-Real-IP when neither Forwarded nor X-Forwarded-For yields an IP", async () => {
+    const ip = await resolveClientIp("127.0.0.1", {
+      "x-real-ip": "198.51.100.77",
+    });
+    expect(ip).toBe("198.51.100.77");
+  });
+
+  test("falls back to remote IP when trusted proxy sends no forwarded headers", async () => {
+    const ip = await resolveClientIp("127.0.0.1");
+    expect(ip).toBe("127.0.0.1");
+  });
+
+  test("ignores X-Forwarded-For from untrusted public peers", async () => {
+    const ip = await resolveClientIp("203.0.113.10", {
+      "x-forwarded-for": "198.51.100.25",
+    });
+    expect(ip).toBe("203.0.113.10");
   });
 });

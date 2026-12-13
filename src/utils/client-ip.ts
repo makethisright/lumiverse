@@ -279,9 +279,11 @@ export function getClientIp(c: Context): string {
   // which is exactly the address that peer appended. Explicit-list mode walks
   // past multi-layer proxy chains.
   const isTrustedProxy = trustedByList ?? (() => false);
+  const forwardedChain = collectForwardedHeader(c.req.header("forwarded"));
   const chain =
-    collectForwardedHeader(c.req.header("forwarded")) ||
-    collectXForwardedFor(c.req.header("x-forwarded-for"));
+    forwardedChain.length > 0
+      ? forwardedChain
+      : collectXForwardedFor(c.req.header("x-forwarded-for"));
   const selected =
     selectForwardedClientIp(chain, isTrustedProxy) ??
     normalizeIpToken(c.req.header("x-real-ip"));
