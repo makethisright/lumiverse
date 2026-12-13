@@ -333,7 +333,9 @@ app.use("*", async (c, next) => {
   const isLocal = /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host);
   if (!isLocal) {
     c.res.headers.set("X-Frame-Options", "DENY");
-    c.res.headers.set("Content-Security-Policy", "frame-ancestors 'none';");
+    if (!c.res.headers.has("Content-Security-Policy")) {
+      c.res.headers.set("Content-Security-Policy", "frame-ancestors 'none';");
+    }
   }
 });
 
